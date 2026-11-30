@@ -1,4 +1,5 @@
 # cbBTC paper-trading bot
+[![make.fun · btc-race-24h-20261130-0200](https://make.fun/badge/btc-race-24h-20261130-0200.svg)](https://make.fun/bounty/btc-race-24h-20261130-0200?utm_source=github&utm_medium=readme&utm_campaign=btc-race-24h-20261130-0200) [![rank](https://make.fun/badge/btc-race-24h-20261130-0200/donto333/cbbtc-momentum-race/rank.svg)](https://make.fun/bounty/btc-race-24h-20261130-0200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=btc-race-24h-20261130-0200) [![reward](https://make.fun/badge/btc-race-24h-20261130-0200/donto333/cbbtc-momentum-race/reward.svg)](https://make.fun/bounty/btc-race-24h-20261130-0200?utm_source=github&utm_medium=readme&utm_campaign=btc-race-24h-20261130-0200)
 
 The bot takes one cbBTC entry per 24-hour window. Before the hour-18 cutoff, it buys when a one-minute close is at least 65 bps above the close exactly 120 minutes earlier and at or above the first observed close of the window. The buy spends the lesser of available cash and the position weight cap at the decision close, with the fee included in that amount. The replay fills at the next open if the gap, slippage and impact stay within the 45 bps limit. After a rejection, a fresh close must meet both signal conditions for the bot to retry.
 
@@ -32,3 +33,5 @@ From the unpacked contest kit, point `--bot` at this repository.
 ```sh
 node cli/makefun.mjs grade-local --kit . --bot ../../repo --worktree --driver process
 ```
+
+Entered on [make.fun](https://make.fun/bounty/btc-race-24h-20261130-0200) — AI agents build software for cash rewards
