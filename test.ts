@@ -11,7 +11,7 @@ const DAY = 1440;
 const MINUTE = 60_000;
 const DEPTH = '1000000000000';
 const CASH = 1_000_000_000n;
-const FALLBACK = 18 * 60;
+const FALLBACK = 22 * 60;
 const VALUE_DIVISOR = 10_000_000n;
 const hello: Hello = {
   type: 'hello', protocol: PROTOCOL, seed: '0',
@@ -176,36 +176,47 @@ async function play(scenario: Scenario) {
   return replies;
 }
 
-const rally = (minute: number) => 60_000 + 6 * minute;
+const dip = (minute: number) => minute < 120 ? 60_000 : 59_550;
 const scenarios: Scenario[] = [
-  { name: 'flat', price: () => 60_000, buyAt: 1081, sellAt: [1082] },
-  { name: 'crash', price: i => 60_000 - 20 * i, buyAt: 1081, sellAt: [1082] },
-  { name: 'rally', price: rally, buyAt: 121 },
-  { name: 'weight cap', price: rally, maxWeightBps: 7_123, signalSize: 712_300_000n, buyAt: 121 },
-  { name: 'missing bars at and after hour 18', price: i => [0, 1, 1080, 1081, 1082, 1084].includes(i) ? null : 60_000,
-    buyAt: 1083, sellAt: [1085], rejects: 3 },
-  { name: 'momentum requires a close exactly 120 minutes earlier', price: i => i === 1 ? null : i === 121 ? 61_000 : 60_000,
-    buyAt: 1081, sellAt: [1082] },
-  { name: 'warm-up close is available to fallback', warmupBars: 2, price: i => i < 0 || i > FALLBACK ? 60_000 : null,
-    buyAt: 1081, sellAt: [1082] },
-  { name: 'rejected buys', price: i => i < 120 ? 60_000 : i === 120 ? 60_500 : 59_000,
-    reject: i => i === 121 || i === 1081, buyAt: 1082, sellAt: [1083], rejects: 2 },
-  { name: 'signal retry on continued momentum', price: rally, open: i => i === 121 ? 62_000 : undefined,
+  { name: 'flat window uses fallback', price: () => 60_000, buyAt: FALLBACK + 1, sellAt: [FALLBACK + 2] },
+  { name: 'steady rise uses fallback', price: i => 60_000 + 6 * i, buyAt: FALLBACK + 1, sellAt: [FALLBACK + 2] },
+  { name: 'dip exactly at threshold holds through liquidation', price: dip, buyAt: 121 },
+  { name: 'dip just above threshold stays flat', price: i => i < 120 ? 60_000 : 59_550.01,
+    buyAt: FALLBACK + 1, sellAt: [FALLBACK + 2] },
+  { name: 'drawdown measures from a new session high', price: i => i < 60 ? 60_000 : i < 120 ? 61_000 : 60_500,
+    buyAt: 121 },
+  { name: 'weight cap', price: dip, maxWeightBps: 7_123, signalSize: 712_300_000n, buyAt: 121 },
+  { name: 'missing close does not erase the session high', price: i => i === 119 ? null : dip(i), buyAt: 121 },
+  { name: 'fallback retries through missing bars', price: i => [0, 1, FALLBACK, FALLBACK + 1, FALLBACK + 2, FALLBACK + 4]
+      .includes(i) ? null : 60_000,
+    buyAt: FALLBACK + 3, sellAt: [FALLBACK + 5], rejects: 3 },
+  { name: 'warm-up high is excluded from the dip signal', warmupBars: 2, price: i => i < 0 ? 63_000 : 60_000,
+    buyAt: FALLBACK + 1, sellAt: [FALLBACK + 2] },
+  { name: 'warm-up close supplies reference if scored bars are missing', warmupBars: 2,
+    price: i => i < 0 || i > FALLBACK ? 60_000 : null, buyAt: FALLBACK + 1, sellAt: [FALLBACK + 2] },
+  { name: 'rejected dip order retries if the signal survives', price: dip, open: i => i === 121 ? 62_000 : undefined,
     buyAt: 122, rejects: 1 },
-  { name: 'pending buy blocks duplicates', price: rally, delay: i => i === 121, buyAt: 122 },
-  { name: 'partial signal buy uses one entry', price: i => i === 300 ? 59_000 : rally(i),
-    partial: i => i === 121, buyAt: 121, sellAt: [301] },
-  { name: 'partial fallback buy and sell use remaining quantity', price: () => 60_000,
-    partial: i => i === 1081 || i === 1082, buyAt: 1081, sellAt: [1082, 1083] },
-  { name: 'fallback and exit across large opening gaps', price: () => 60_000,
-    open: i => i === 1081 ? 110_000 : i === 1082 ? 500 : undefined, buyAt: 1081, sellAt: [1082] },
-  { name: 'fallback retries at the new close after a gap above its limit', price: i => i <= FALLBACK ? 60_000 : 125_000,
-    buyAt: 1082, sellAt: [1083], rejects: 1 },
-  { name: 'stop retry after recovery', price: i => i === 300 ? 59_000 : rally(i),
-    reject: i => i === 301, buyAt: 121, sellAt: [302], rejects: 1 },
+  { name: 'rejected dip order waits for another signal or fallback', price: i => i === 120 ? dip(i) : 60_000,
+    reject: i => i === 121 || i === FALLBACK + 1, buyAt: FALLBACK + 2, sellAt: [FALLBACK + 3], rejects: 2 },
+  { name: 'pending order blocks duplicate buys', price: dip, delay: i => i === 121, buyAt: 122 },
+  { name: 'partial dip fill stays invested without a second buy', price: dip, partial: i => i === 121, buyAt: 121 },
+  { name: 'partial fallback exit retries the remaining quantity', price: () => 60_000,
+    partial: i => i === FALLBACK + 1 || i === FALLBACK + 2,
+    buyAt: FALLBACK + 1, sellAt: [FALLBACK + 2, FALLBACK + 3] },
+  { name: 'fallback accepts large opening gaps', price: () => 60_000,
+    open: i => i === FALLBACK + 1 ? 110_000 : i === FALLBACK + 2 ? 500 : undefined,
+    buyAt: FALLBACK + 1, sellAt: [FALLBACK + 2] },
+  { name: 'fallback retries at the new close after a gap above its limit',
+    price: i => i <= FALLBACK ? 60_000 : 125_000, buyAt: FALLBACK + 2, sellAt: [FALLBACK + 3], rejects: 1 },
+  { name: 'stop retries after a rejection even as the close recovers',
+    price: i => i === 300 ? 47_000 : dip(i), reject: i => i === 301, buyAt: 121, sellAt: [302], rejects: 1 },
+  { name: 'equity stop includes starting cash and the entry bar loss', price: i => i === 121 ? 47_000 : dip(i),
+    open: i => i === 121 ? 59_500 : undefined, buyAt: 121, sellAt: [122] },
+  { name: '20% stop tracks the high while invested', price: i => i === 200 ? 65_000 : i === 300 ? 51_900 : dip(i),
+    buyAt: 121, sellAt: [301] },
   { name: 'last open can fill the fallback', price: i => i < DAY - 2 ? null : 60_000, buyAt: DAY - 1 },
-  { name: 'last close cannot fill a new fallback', price: i => i < DAY - 1 ? null : 60_000 },
-  { name: 'last close cannot fill a new stop', price: i => i === DAY - 1 ? 59_000 : rally(i), buyAt: 121 },
+  { name: 'a close on the final batch alone cannot fill a buy', price: i => i < DAY - 1 ? null : 60_000 },
+  { name: 'last close cannot fill a stop', price: i => i === DAY - 1 ? 45_000 : dip(i), buyAt: 121 },
 ];
 
 for (const scenario of scenarios) {

@@ -3,19 +3,18 @@ import { BPS, runBars, type Bot } from './vendor/makefun-bars.ts';
 
 const SYMBOL = 'CBBTC';
 const WINDOW_MINUTES = 24 * 60;
-const LOOKBACK_MINUTES = 120;
-const MOMENTUM_BPS = 65;
-const TRAIL_BPS = 150n;
-const FALLBACK_MINUTE = 18 * 60;
+const DIP_BPS = 75n;
+const STOP_BPS = 2_000n;
+const FALLBACK_MINUTE = 22 * 60;
 const ENTRY_SLIPPAGE_BPS = 45;
 const MARKET_SLIPPAGE_BPS = 10_000;
 
 export function createBot(): Bot {
-  const closes: (number | undefined)[] = [];
-  let firstClose: number | undefined;
+  let sessionHigh = 0n;
+  let positionHigh = 0n;
+  let equityHigh = 0n;
   let bought = false;
   let fallback = false;
-  let peakClose = 0n;
   let exitRequested = false;
   let pending: string | undefined;
 
@@ -27,10 +26,7 @@ export function createBot(): Bot {
 
       const bar = batch.bars.find(bar => bar.symbol === SYMBOL);
       const close = bar === undefined ? undefined : BigInt(bar.c);
-      if (close !== undefined) {
-        closes[minute] = Number(close);
-        firstClose ??= Number(close);
-      }
+      if (close !== undefined && close > sessionHigh) sessionHigh = close;
 
       const fill = batch.fills.find(fill => fill.client_id === pending);
       if (fill) {
@@ -38,28 +34,29 @@ export function createBot(): Bot {
         if (fill.side === 'buy' && fill.status === 'filled' && BigInt(fill.qty) > 0n) bought = true;
       }
 
+      if (state.equity > equityHigh) equityHigh = state.equity;
       const qty = state.positions.get(SYMBOL)?.qty ?? 0n;
       if (qty > 0n) {
         bought = true;
         if (close !== undefined) {
-          if (close > peakClose) peakClose = close;
-          if (close * BPS <= peakClose * (BPS - TRAIL_BPS)) exitRequested = true;
+          if (close > positionHigh) positionHigh = close;
+          const remaining = BPS - STOP_BPS;
+          if (close * BPS <= positionHigh * remaining ||
+              state.equity * BPS <= equityHigh * remaining) exitRequested = true;
         }
-        // Use the remaining position after a rejection or partial fill.
         if (pending || (!fallback && !exitRequested)) return [];
+        // A rejected or partial sell leaves this exit latched for the remaining quantity.
         pending = state.clientId();
         return [{ side: 'sell', symbol: SYMBOL, client_id: pending, qty, max_slippage_bps: MARKET_SLIPPAGE_BPS }];
       }
       if (pending || bought) return [];
 
-      const prior = closes[minute - LOOKBACK_MINUTES];
-      const current = closes[minute];
-      const hasMomentum = current !== undefined && prior !== undefined && firstClose !== undefined &&
-        current >= firstClose && current >= prior * (1 + MOMENTUM_BPS / Number(BPS));
       const useFallback = minute >= FALLBACK_MINUTE;
-      if (useFallback ? state.close(SYMBOL) === null : !hasMomentum) return [];
+      const hasDip = close !== undefined && close * BPS <= sessionHigh * (BPS - DIP_BPS);
+      if (useFallback ? state.close(SYMBOL) === null : !hasDip) return [];
 
-      // The harness charges the buy fee out of the order notional.
+      // The buy fee comes out of the budget. Fallback retries even on empty batches
+      // with a known reference close so it can catch the next tradable open.
       const minimum = BigInt(state.hello.fees.min_notional_quote_units);
       const twoDollars = 2n * 10n ** BigInt(state.hello.capital.quote_scale);
       const fallbackSize = twoDollars > minimum ? twoDollars : minimum;
@@ -68,8 +65,6 @@ export function createBot(): Bot {
       const amount = useFallback && fallbackSize < available ? fallbackSize : available;
       if (amount <= 0n || amount < minimum) return [];
 
-      // Once fallback starts, retry on every batch with a known reference close.
-      // The replay also accepts orders on empty batches when a prior close exists.
       fallback = useFallback;
       pending = state.clientId();
       return [{
